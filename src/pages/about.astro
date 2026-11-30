@@ -4,8 +4,11 @@ import Container from '../components/ui/Container.astro';
 import AboutCarousel, { type HobbyPhoto } from '../components/about/AboutCarousel';
 import PhotoGallery from '../components/about/PhotoGallery';
 import bjj from '../assets/about/bjj.jpg';
-import bouldering from '../assets/about/bouldering.webp';
+import bjjPodium from '../assets/about/bjj-podium.jpg';
+import bjjMat from '../assets/about/bjj-mat.jpg';
 import f1 from '../assets/about/formula-one.jpg';
+import f1Paddock2 from '../assets/about/f1-paddock-2.jpg';
+import f1Vettel from '../assets/about/f1-vettel.jpg';
 import hikeSummit from '../assets/about/hike-summit.jpg';
 import graduation from '../assets/about/graduation.jpg';
 import dogBeach from '../assets/about/dog-beach.jpg';
@@ -38,11 +41,14 @@ const hobbies = [
       "BJJ is the art of folding clothes with people in them! It's great for the mind and body, building perseverance and mental toughness. It's a great hobby that I'd recommend anyone try.",
       'Oh, and I got my blue belt this year too!!',
     ],
-    // TODO: swap the two painted placeholders for Reese's other two BJJ photos.
+    // Fan order is left, centre, right — the existing photo stays in the middle.
     photos: [
+      {
+        image: bjjPodium.src,
+        alt: 'A team of BJJ competitors on the podium at the Scottish Open, giving thumbs up',
+      },
       { image: bjj.src, alt: 'Reese and a training partner in BJJ gis after class' },
-      { palette: 'dusk', seed: 11 },
-      { palette: 'alpine', seed: 27 },
+      { image: bjjMat.src, alt: 'A packed BJJ class mid-roll on the mats' },
     ] satisfies HobbyPhoto[],
   },
   {
@@ -51,13 +57,10 @@ const hobbies = [
       "Bouldering, or indoor climbing, is another hobby that's just better with friends! I love how it pushes you out of your comfort zone and allows you to socialise and build a community around you.",
       "If you ever thought about it, go for it! Everyone's super friendly, and the barrier to entry is low!",
     ],
-    // TODO: Reese only has video for this one — swap `photos` for a `video`
-    // (+ optional `videoPoster`/`videoAspect`) once that clip is in hand.
-    photos: [
-      { image: bouldering.src, alt: 'Wildflowers' },
-      { palette: 'mist', seed: 42 },
-      { palette: 'dawn', seed: 58 },
-    ] satisfies HobbyPhoto[],
+    video: '/media/bouldering.mp4',
+    videoPoster: '/media/bouldering-poster.jpg',
+    videoAlt: 'Reese climbing a bouldering problem',
+    videoAspect: '9 / 16',
   },
   {
     title: 'Formula One',
@@ -65,11 +68,17 @@ const hobbies = [
       'My oldest obsession motorsport, is a big passion of mine, I enjoy tuning in every sunday to the races.',
       'My biggest pinch myself moment was winning paddock passes for the 2018 British GP!',
     ],
-    // TODO: swap the two painted placeholders for Reese's other two F1 photos.
+    // Fan order is left, centre, right.
     photos: [
-      { image: f1.src, alt: 'Formula One trackside' },
-      { palette: 'alpine', seed: 63 },
-      { palette: 'dusk', seed: 19 },
+      { image: f1Vettel.src, alt: 'Reese with Sebastian Vettel in the paddock' },
+      {
+        image: f1.src,
+        alt: 'Reese and a friend with Romain Grosjean in the paddock at the 2018 British GP',
+      },
+      {
+        image: f1Paddock2.src,
+        alt: 'Reese and a friend with Damon Hill in the paddock at the 2018 British GP',
+      },
     ] satisfies HobbyPhoto[],
   },
 ];
@@ -101,11 +110,7 @@ const hobbies = [
         aspect="3 / 4"
         height="auto"
         ariaLabel="Photos of Reese's hobbies"
-        slides={hobbies.map((hobby) => ({
-          title: hobby.title,
-          paragraphs: hobby.copy,
-          photos: hobby.photos,
-        }))}
+        slides={hobbies.map(({ copy, ...hobby }) => ({ ...hobby, paragraphs: copy }))}
       />
     </Container>
   </section>

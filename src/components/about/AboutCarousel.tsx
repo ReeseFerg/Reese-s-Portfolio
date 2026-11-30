@@ -18,7 +18,10 @@ import { type LandPalette, usePlaceholderImages } from './placeholder-art';
  *
  * A hobby can show a single flat video instead of the photo fan, for cases
  * where only one clip exists rather than three stills — no rotate
- * interaction, just the deck's usual Prev/Next.
+ * interaction, just the deck's usual Prev/Next. Entering it, the pile's top
+ * card morphs into the clip: the deck stretches to the video's shape while the
+ * video fades in over the photos. Leaving runs the same thing backwards. This
+ * only works because the photo cards and the video card stay mounted together.
  *
  * Photos without an `image` get a painted landscape, so it works with no
  * assets at all.
@@ -140,11 +143,15 @@ const DEFAULT_SLIDES: Slide[] = [
 const CD_CSS = [
   '.cd-root{position:relative;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(28px,5vh,52px);overflow:hidden;background:var(--cd-bg);color:var(--cd-ink);outline:none;padding:24px 16px;box-sizing:border-box}',
   '.cd-root:focus-visible{box-shadow:inset 0 0 0 2px var(--cd-ink)}',
-  '.cd-deck{position:relative;width:var(--cd-w);aspect-ratio:var(--cd-aspect);max-height:calc(var(--cd-h) * .62);max-width:calc(var(--cd-h) * .62 * var(--cd-ar));flex-shrink:0}',
+  '.cd-deck{position:relative;width:var(--cd-w);aspect-ratio:var(--cd-aspect);max-height:calc(var(--cd-h) * .62);max-width:calc(var(--cd-h) * .62 * var(--cd-ar));flex-shrink:0;transition:aspect-ratio var(--duration-slow) var(--ease-standard)}',
   '.cd-card{position:absolute;inset:0;appearance:none;margin:0;padding:0;border:0;border-radius:18px;overflow:hidden;background:#d9d5cc;box-shadow:0 1px 2px rgba(0,0,0,.08),0 30px 60px -30px rgba(0,0,0,.45);cursor:default;transition:transform var(--duration-slow) var(--ease-standard),opacity var(--duration-medium) var(--ease-standard)}',
   // Clicking or dragging a photo is only wired up while the fan is resting;
   // mid-transition (hobby switch) interactions are a no-op (busy-locked).
   ".cd-deck[data-phase='fanned'] .cd-card{cursor:pointer}",
+  // The video card sits above every photo pose. Photos underneath wait for it
+  // to finish fading in before they disappear, so the swap never dips to black.
+  '.cd-card.cd-card--video{z-index:15;pointer-events:none}',
+  '.cd-deck--video .cd-card:not(.cd-card--video){pointer-events:none;transition:transform var(--duration-slow) var(--ease-standard),opacity var(--duration-medium) var(--ease-standard) var(--duration-medium)}',
   '.cd-card img,.cd-card video{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;display:block;pointer-events:none;user-select:none}',
   '.cd-meta{display:flex;align-items:flex-start;justify-content:space-between;gap:clamp(16px,3vw,32px);width:min(640px,100%)}',
   '.cd-meta .cd-btn{margin-top:2px}',
@@ -165,7 +172,7 @@ const CD_CSS = [
   // Belt two: case-chrome.ts-style JS already shortens the collapse/expand
   // timers under reduced motion, but this keeps the CSS correct even if a
   // card's transform ever changes outside that JS path.
-  '@media (prefers-reduced-motion:reduce){.cd-card{transition:transform var(--duration-fast) var(--ease-standard),opacity var(--duration-fast) var(--ease-standard)}.cd-cap>*{animation:none}}',
+  '@media (prefers-reduced-motion:reduce){.cd-deck{transition:none}.cd-card,.cd-deck--video .cd-card:not(.cd-card--video){transition:transform var(--duration-fast) var(--ease-standard),opacity var(--duration-fast) var(--ease-standard)}.cd-cap>*{animation:none}}',
 ].join('\n');
 
 type Phase = 'fanned' | 'collapsing' | 'expanding';
@@ -227,6 +234,15 @@ export default function AboutCarousel({
   // Which photo occupies which fan slot (0 left, 1 centre, 2 right) for the
   // current hobby; reset to the hobby's natural order on every switch.
   const [order, setOrder] = React.useState<number[]>(defaultOrder);
+  // Which hobby's photos are in the deck. Lags `current` on a video slide, so
+  // the pile the video grew out of stays put underneath it.
+  const [photoSlide, setPhotoSlide] = React.useState(() =>
+    Math.max(
+      0,
+      slides.findIndex((slide) => !slide.video),
+    ),
+  );
+  const videoRefs = React.useRef(new Map<number, HTMLVideoElement>());
   const rootRef = React.useRef(null as HTMLDivElement | null);
   const busy = React.useRef(false);
 
@@ -273,22 +289,41 @@ export default function AboutCarousel({
     (dir: 1 | -1) => {
       if (busy.current || n < 2) return;
       busy.current = true;
+      const next = wrap(current + dir, n);
+      const toVideo = Boolean(slides[next]?.video);
+
+      const showPhotos = () => {
+        if (toVideo) return;
+        setPhotoSlide(next);
+        setOrder(defaultOrder());
+      };
+      const expand = () => {
+        setPhase('expanding');
+        later(() => {
+          setPhase('fanned');
+          busy.current = false;
+        }, stepMs);
+      };
+
+      // Leaving a video there's no fan to stack first: swap straight away, so
+      // the video shrinks back into the next hobby's pile, then fan it out.
+      if (slides[current]?.video) {
+        setCurrent(next);
+        showPhotos();
+        setPhase('collapsing');
+        later(expand, stepMs);
+        return;
+      }
+
       setPhase('collapsing');
       later(() => {
-        setCurrent((c) => wrap(c + dir, n));
-        setOrder(defaultOrder());
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            setPhase('expanding');
-            later(() => {
-              setPhase('fanned');
-              busy.current = false;
-            }, stepMs);
-          }),
-        );
+        setCurrent(next);
+        showPhotos();
+        if (toVideo) expand();
+        else requestAnimationFrame(() => requestAnimationFrame(expand));
       }, stepMs);
     },
-    [n, stepMs],
+    [current, n, slides, stepMs],
   );
 
   const goNext = React.useCallback(() => goTo(1), [goTo]);
@@ -315,7 +350,9 @@ export default function AboutCarousel({
   };
 
   const s = slides[current] || {};
-  const srcs = srcsBySlide[current] || [];
+  const onVideo = Boolean(s.video);
+  const photos = slides[photoSlide]?.photos;
+  const srcs = srcsBySlide[photoSlide] || [];
   const piled = phase === 'collapsing';
   const fanned = phase === 'fanned';
 
@@ -348,12 +385,12 @@ export default function AboutCarousel({
       suppressClickRef.current = false;
       return;
     }
-    if (!fanned) return;
+    if (!fanned || onVideo) return;
     rotate(slot === 0 ? -1 : 1);
   };
 
   const onCardPointerDown = (slot: 0 | 2, e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!fanned) return;
+    if (!fanned || onVideo) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       slot,
@@ -393,6 +430,18 @@ export default function AboutCarousel({
   const onCardPointerCancel = (slot: 0 | 2, e: React.PointerEvent<HTMLButtonElement>) =>
     endDrag(slot, e, false);
 
+  // Only the showing hobby's clip plays, from the top each visit. The one being
+  // left keeps playing until it has faded out.
+  React.useEffect(() => {
+    const video = videoRefs.current.get(current);
+    if (!video) return;
+    video.currentTime = 0;
+    video.play().catch(() => {});
+    return () => {
+      later(() => video.pause(), stepMs);
+    };
+  }, [current, stepMs]);
+
   return (
     // The W3C APG carousel pattern puts the arrow-key handler and tabIndex
     // on the carousel region itself, not on a nested interactive element.
@@ -426,89 +475,95 @@ export default function AboutCarousel({
       onKeyDown={onKey}
     >
       <style>{CD_CSS}</style>
-      {s.video ? (
-        <div
-          className="cd-deck cd-deck--video"
-          aria-hidden="true"
-          style={
-            {
-              ...(deckMaxWidth ? { maxWidth: deckMaxWidth } : null),
-              ...(s.videoAspect
-                ? { '--cd-aspect': s.videoAspect, '--cd-ar': s.videoAspect }
-                : null),
-            } as React.CSSProperties
-          }
-        >
-          <div className="cd-card">
-            <video
-              src={s.video}
-              poster={s.videoPoster}
-              autoPlay
-              loop
-              muted
-              playsInline
-              aria-label={s.videoAlt || s.title || ''}
-            />
-          </div>
-        </div>
-      ) : (
-        <div
-          className="cd-deck"
-          data-phase={phase}
-          aria-hidden="true"
-          style={deckMaxWidth ? { maxWidth: deckMaxWidth } : undefined}
-        >
-          {order.map((photoIndex, slot) => {
-            const pose = piled
+      <div
+        className={onVideo ? 'cd-deck cd-deck--video' : 'cd-deck'}
+        data-phase={onVideo ? undefined : phase}
+        aria-hidden="true"
+        style={
+          {
+            maxWidth: deckMaxWidth,
+            ...(s.videoAspect
+              ? { '--cd-aspect': s.videoAspect, '--cd-ar': s.videoAspect }
+              : null),
+          } as React.CSSProperties
+        }
+      >
+        {order.map((photoIndex, slot) => {
+          const pose = onVideo
+            ? { x: 0, y: 0, rot: 0, z: 10 - slot }
+            : piled
               ? pilePose(slot, scatter)
               : fanPose(slot, PHOTOS_PER_HOBBY, spread, fanAngle, fanLift);
-            const dragging = liveDrag !== null && liveDrag.slot === slot;
-            const dragX = dragging ? liveDrag!.dx : 0;
-            const draggable = slot === 0 || slot === 2;
-            return (
-              <button
-                key={photoIndex}
-                type="button"
-                className="cd-card"
-                tabIndex={-1}
-                style={{
-                  transform:
-                    'translate(' +
-                    (pose.x + dragX) +
-                    'px,' +
-                    pose.y +
-                    'px) rotate(' +
-                    pose.rot.toFixed(2) +
-                    'deg)',
-                  // Above the centre slot's max (10) so a card being dragged
-                  // through the centre stays on top of it, not behind it.
-                  zIndex: dragging ? 20 : pose.z,
-                  transition: dragging ? 'none' : undefined,
+          const dragging = liveDrag !== null && liveDrag.slot === slot;
+          const dragX = dragging ? liveDrag!.dx : 0;
+          const draggable = slot === 0 || slot === 2;
+          return (
+            <button
+              key={photoIndex}
+              type="button"
+              className="cd-card"
+              tabIndex={-1}
+              style={{
+                transform:
+                  'translate(' +
+                  (pose.x + dragX) +
+                  'px,' +
+                  pose.y +
+                  'px) rotate(' +
+                  pose.rot.toFixed(2) +
+                  'deg)',
+                // Above the centre slot's max (10) so a card being dragged
+                // through the centre stays on top of it, not behind it.
+                zIndex: dragging ? 20 : pose.z,
+                opacity: onVideo ? 0 : 1,
+                transition: dragging ? 'none' : undefined,
+              }}
+              onClick={() => onCardClick(slot as 0 | 1 | 2)}
+              onPointerDown={draggable ? (e) => onCardPointerDown(slot as 0 | 2, e) : undefined}
+              onPointerMove={draggable ? (e) => onCardPointerMove(slot as 0 | 2, e) : undefined}
+              onPointerUp={draggable ? (e) => onCardPointerUp(slot as 0 | 2, e) : undefined}
+              onPointerCancel={
+                draggable ? (e) => onCardPointerCancel(slot as 0 | 2, e) : undefined
+              }
+            >
+              {srcs[photoIndex] ? (
+                <img
+                  src={srcs[photoIndex]}
+                  alt={photos?.[photoIndex]?.alt ?? ''}
+                  draggable={false}
+                />
+              ) : null}
+            </button>
+          );
+        })}
+        {slides.map((slide, i) =>
+          slide.video ? (
+            <div
+              key={'v' + i}
+              className="cd-card cd-card--video"
+              style={{
+                opacity: i === current ? 1 : 0,
+                transform:
+                  i === current ? 'none' : 'rotate(' + tiltFor(0, scatter).toFixed(2) + 'deg)',
+              }}
+            >
+              <video
+                ref={(el) => {
+                  if (el) videoRefs.current.set(i, el);
+                  else videoRefs.current.delete(i);
                 }}
-                onClick={() => onCardClick(slot as 0 | 1 | 2)}
-                onPointerDown={
-                  draggable ? (e) => onCardPointerDown(slot as 0 | 2, e) : undefined
-                }
-                onPointerMove={
-                  draggable ? (e) => onCardPointerMove(slot as 0 | 2, e) : undefined
-                }
-                onPointerUp={draggable ? (e) => onCardPointerUp(slot as 0 | 2, e) : undefined}
-                onPointerCancel={
-                  draggable ? (e) => onCardPointerCancel(slot as 0 | 2, e) : undefined
-                }
-              >
-                {srcs[photoIndex] ? (
-                  <img
-                    src={srcs[photoIndex]}
-                    alt={s.photos?.[photoIndex]?.alt ?? ''}
-                    draggable={false}
-                  />
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      )}
+                src={slide.video}
+                poster={slide.videoPoster}
+                preload="none"
+                loop
+                muted
+                playsInline
+                aria-label={slide.videoAlt || slide.title || ''}
+              />
+            </div>
+          ) : null,
+        )}
+      </div>
       <div className="cd-meta">
         <button type="button" className="cd-btn" aria-label="Previous" onClick={goPrev}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
